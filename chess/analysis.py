@@ -11,11 +11,14 @@ You can also review a saved game from the terminal:
     python -m chess.analysis saved_games/game_2026-11-27_12-30-00.json
 """
 
+import copy
 import sys
 
 from chess.board import square_to_position
 from chess.game import Game
 from chess.pieces import WHITE, BLACK, Pawn, Knight, Bishop, Rook, Queen, King
+from chess.storage import split_move
+from chess.style import StyleProfile, board_style, final_style
 
 # How big a loss (in centipawns, 100 = one pawn) counts as each kind of mistake
 INACCURACY = 50
@@ -57,13 +60,21 @@ def game_phase(board, half_moves_played):
     return "middlegame"
 
 
-def to_uci(start, end, piece):
-    """Our move "e2", "e4" -> Stockfish's "e2e4". A pawn reaching the last row
-    always becomes a queen in our engine, so we add "q"."""
+def to_uci(start, end, piece, promotion="Q"):
+    """Our move "e2", "e4" -> Stockfish's "e2e4". For a promotion Stockfish
+    wants the new piece as a small letter at the end, e.g. "e7e8n"."""
     move = start + end
     if isinstance(piece, Pawn) and end[1] in "18":
-        move += "q"
+        move += promotion.lower()
     return move
+
+
+def from_uci(move):
+    """Stockfish's "g1f3" -> our "g1-f3", and "e7e8q" -> "e7-e8=Q"."""
+    text = f"{move[:2]}-{move[2:4]}"
+    if len(move) == 5:
+        text += "=" + move[4].upper()
+    return text
 
 
 def plural(count, word):
@@ -84,7 +95,7 @@ def label_for(loss):
 class MoveReview:
     """What we found out about one move."""
 
-    def __init__(self, number, color, move, phase, loss, best_move):
+    def __init__(self, number, color, move, phase, loss, best_move, style):
         self.number = number          # the move number, as in "12. e2-e4"
         self.color = color
         self.move = move              # e.g. "e2-e4"
@@ -92,6 +103,7 @@ class MoveReview:
         self.loss = loss              # centipawns this move gave away
         self.label = label_for(loss)
         self.best_move = best_move    # what Stockfish would have played, e.g. "g1-f3"
+        self.style = style            # "attacking", "defensive" or "positional" (see style.py)
 
 
 class GameAnalyzer:
@@ -106,16 +118,20 @@ class GameAnalyzer:
         game = Game()
         uci_moves = []
         phases = []
+        board_labels = []        # attacking / defensive / None, from the board alone
         evaluations = [self.engine.evaluate([])]     # (score, best move) of every position
 
         for i, move in enumerate(moves):
-            start, end = move[:2], move[3:5]
+            start, end, promotion = split_move(move)
             piece = game.board.get_piece(*square_to_position(start))
             phases.append(game_phase(game.board, i))
             if isinstance(piece, King) and abs(ord(end[0]) - ord(start[0])) == 2:
                 self.castled[piece.color] = True
-            uci_moves.append(to_uci(start, end, piece))
-            game.make_move(start, end)
+            uci_moves.append(to_uci(start, end, piece, promotion))
+            before = copy.deepcopy(game.board)
+            game.make_move(start, end, promotion)
+            board_labels.append(board_style(before, game.board,
+                                            square_to_position(start), square_to_position(end)))
             evaluations.append(self.engine.evaluate(uci_moves))
 
         reviews = []
@@ -128,8 +144,10 @@ class GameAnalyzer:
             best = evaluations[i][1]
             if best == uci_moves[i]:
                 loss = 0      # the engine's own top choice can't be a mistake
-            best_text = f"{best[:2]}-{best[2:4]}" if best else None
-            reviews.append(MoveReview(i // 2 + 1, color, move, phases[i], loss, best_text))
+            best_text = from_uci(best) if best else None
+            advantage = before if color == WHITE else -before    # mover's point of view
+            style = final_style(board_labels[i], advantage)
+            reviews.append(MoveReview(i // 2 + 1, color, move, phases[i], loss, best_text, style))
         return reviews
 
 
@@ -140,6 +158,7 @@ class Report:
         self.color = color
         self.castled = castled
         self.moves = [review for review in reviews if review.color == color]
+        self.style = StyleProfile(self.moves)
 
     def phase_moves(self, phase):
         return [review for review in self.moves if review.phase == phase]
@@ -211,14 +230,15 @@ class Report:
 
 
 def review_game(moves, players_to_review=(WHITE, BLACK), engine=None):
-    """Analyse a game and return {color: list of advice lines}."""
+    """Analyse a game and return {color: Report}.
+    report.lines() is the advice, report.style is the StyleProfile."""
     from chess.stockfish import Stockfish
     if engine is None:
         with Stockfish() as engine:
             return review_game(moves, players_to_review, engine)
     analyzer = GameAnalyzer(engine)
     reviews = analyzer.analyse(moves)
-    return {color: Report(reviews, color, analyzer.castled[color]).lines()
+    return {color: Report(reviews, color, analyzer.castled[color])
             for color in players_to_review}
 
 
@@ -229,7 +249,11 @@ if __name__ == "__main__":
         sys.exit(1)
     saved = load_game(sys.argv[1])
     humans = [color for color in (WHITE, BLACK) if not saved.players[color].is_computer()]
-    for color, lines in review_game(saved.history, humans).items():
+    for color, report in review_game(saved.history, humans).items():
         print(f"\n== {color.capitalize()} ({saved.players[color].name}) ==")
-        for line in lines:
+        for line in report.lines():
             print(" -", line)
+        if report.moves:
+            print(" - Style:", report.style.summary())
+            for line in report.style.lines():
+                print(" -", line)

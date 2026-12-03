@@ -5,7 +5,8 @@ The rules of chess stay in game.py, board.py and pieces.py - they did not
 change at all when we replaced the text interface with this GUI.
 
 How to play: click one of your pieces (its legal moves are marked with dots),
-then click the square you want to move to.
+then click the square you want to move to. When a pawn reaches the last row,
+pick the piece it becomes from the four shown on the board.
 """
 
 import os
@@ -38,10 +39,16 @@ TEXT_COLOR = (235, 235, 235)
 BUTTON_COLOR = (80, 80, 90)
 WHITE_PIECE = (250, 250, 250)
 BLACK_PIECE = (30, 30, 30)
+STYLE_COLORS = {"attacking": (220, 90, 80), "defensive": (80, 150, 220), "positional": (110, 190, 110)}
+BAR_BACKGROUND = (70, 70, 75)
+LINE_HEIGHT = 22                       # pixels per line in the review
 
 # Folder with the piece images, named like white_K.png or black_N.png
 PIECE_SIZE = SQUARE_SIZE - 8   # a small gap so the a-h / 1-8 labels stay visible
 ASSETS_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets")
+
+PROMOTION_ORDER = "QNRB"   # the pieces offered when a pawn promotes, top to bottom
+OVERLAY = (0, 0, 0, 120)  # see-through black drawn over the board while choosing
 
 COMPUTER_DELAY = 400   # milliseconds the computer "thinks", so you can see your own move
 
@@ -158,6 +165,8 @@ class ChessGUI:
         self.message = "White to move. Click a piece."
         self.saved_path = None    # where this game was saved once it ended
         self.review_lines = None  # the game review, shown over the board when not None
+        self.review_scroll = 0    # how many lines of the review are scrolled out of view
+        self.promotion = None     # (start, end) of a pawn move waiting for the player to pick a piece
 
     # ------------------------------------------------------------ input
     def handle_click(self, x, y):
@@ -170,6 +179,9 @@ class ChessGUI:
         square = pixel_to_square(x, y)
         if square is not None and self.review_lines is not None:
             self.review_lines = None              # a click on the board closes the review
+            return
+        if self.promotion is not None:
+            self.choose_promotion(square)         # picking the new piece for a pawn
             return
         if square is None or self.game.game_over:
             return
@@ -194,12 +206,18 @@ class ChessGUI:
         else:
             self.message = f"That {piece.name} has no legal moves."
 
-    def try_move(self, square):
+    def try_move(self, square, promotion="Q"):
         """Ask the Game to make the move. The Game explains if it is illegal."""
+        if square in self.highlights and self.game.is_promotion(self.selected, square) \
+                and self.promotion is None:
+            # A pawn reached the last row: first let the player pick the new piece
+            self.promotion = (self.selected, square)
+            self.message = "Choose the piece your pawn becomes."
+            return
         start = position_to_square(*self.selected)
         end = position_to_square(*square)
         try:
-            self.game.make_move(start, end)
+            self.game.make_move(start, end, promotion)
             self.update_message()
             self.save_if_finished()
         except ValueError as error:
@@ -207,7 +225,31 @@ class ChessGUI:
         self.selected = None
         self.highlights = []
 
+    def promotion_squares(self):
+        """The four squares the promotion choices are drawn on: starting at the
+        pawn's target square and going towards the middle of the board.
+        Returns a list of ((row, col), letter)."""
+        row, col = self.promotion[1]
+        step = 1 if row == 0 else -1
+        return [((row + i * step, col), letter) for i, letter in enumerate(PROMOTION_ORDER)]
+
+    def choose_promotion(self, square):
+        """The player clicked while choosing a promotion piece. Clicking one of
+        the four pieces makes the move; clicking anywhere else cancels it."""
+        start, end = self.promotion
+        for choice_square, letter in self.promotion_squares():
+            if square == choice_square:
+                self.selected = start
+                self.try_move(end, letter)
+                self.promotion = None
+                return
+        self.promotion = None
+        self.selected = None
+        self.highlights = []
+        self.message = "Promotion cancelled. Pick a move."
+
     def press_button(self, name):
+        self.promotion = None     # any button cancels a half-finished promotion
         if name == "two_players":
             self.new_game(against_computer=False)
         elif name == "computer":
@@ -222,6 +264,7 @@ class ChessGUI:
             self.review()
 
     def undo(self):
+        self.promotion = None
         try:
             self.game.undo()
             # Against the computer, also take back the computer's move
@@ -269,11 +312,19 @@ class ChessGUI:
         except (OSError, RuntimeError) as error:
             self.message = f"Review failed: {error}"
             return
-        self.review_lines = ["Game review (click the board to close)", ""]
-        for color, lines in advice.items():
+        # A line is either text, or ("bar", style, percent) for a bar of the style profile
+        self.review_lines = ["Game review (click the board to close, scroll for more)", ""]
+        self.review_scroll = 0
+        for color, report in advice.items():
             self.review_lines.append(f"{color.capitalize()} ({self.game.players[color].name}):")
-            for line in lines:
+            for line in report.lines():
                 self.review_lines.extend(wrap_text("- " + line, 62))
+            if report.moves:
+                self.review_lines.append("Playing style:")
+                for style, percent in report.style.percentages.items():
+                    self.review_lines.append(("bar", style, percent))
+                for line in report.style.lines():
+                    self.review_lines.extend(wrap_text("- " + line, 62))
             self.review_lines.append("")
         self.update_message()
 
@@ -292,6 +343,8 @@ class ChessGUI:
         self.draw_board()
         self.draw_pieces()
         self.draw_move_markers()
+        if self.promotion is not None:
+            self.draw_promotion_choice()
         self.draw_panel()
         if self.review_lines is not None:
             self.draw_review()
@@ -323,21 +376,37 @@ class ChessGUI:
                 piece = self.game.board.get_piece(row, col)
                 if piece is None:
                     continue
-                x, y = square_to_pixel(row, col)
-                image = self.piece_images.get((piece.color, piece.letter))
-                if image is not None:
-                    gap = (SQUARE_SIZE - PIECE_SIZE) // 2
-                    self.screen.blit(image, (x + gap, y + gap))
-                    continue
-                center = (x + SQUARE_SIZE // 2, y + SQUARE_SIZE // 2)
-                if piece.color == WHITE:
-                    fill, text_color = WHITE_PIECE, BLACK_PIECE
-                else:
-                    fill, text_color = BLACK_PIECE, WHITE_PIECE
-                pygame.draw.circle(self.screen, fill, center, 30)
-                pygame.draw.circle(self.screen, MOVE_DOT, center, 30, 2)   # outline
-                letter = self.piece_font.render(piece.letter, True, text_color)
-                self.screen.blit(letter, letter.get_rect(center=center))
+                self.draw_piece(piece.color, piece.letter, row, col)
+
+    def draw_piece(self, color, letter, row, col):
+        """Draw one piece on a square: its picture, or a lettered circle."""
+        x, y = square_to_pixel(row, col)
+        image = self.piece_images.get((color, letter))
+        if image is not None:
+            gap = (SQUARE_SIZE - PIECE_SIZE) // 2
+            self.screen.blit(image, (x + gap, y + gap))
+            return
+        center = (x + SQUARE_SIZE // 2, y + SQUARE_SIZE // 2)
+        if color == WHITE:
+            fill, text_color = WHITE_PIECE, BLACK_PIECE
+        else:
+            fill, text_color = BLACK_PIECE, WHITE_PIECE
+        pygame.draw.circle(self.screen, fill, center, 30)
+        pygame.draw.circle(self.screen, MOVE_DOT, center, 30, 2)   # outline
+        text = self.piece_font.render(letter, True, text_color)
+        self.screen.blit(text, text.get_rect(center=center))
+
+    def draw_promotion_choice(self):
+        """Darken the board and show the four pieces the pawn can become."""
+        shade = pygame.Surface((BOARD_SIZE, BOARD_SIZE), pygame.SRCALPHA)
+        shade.fill(OVERLAY)
+        self.screen.blit(shade, (0, 0))
+        color = self.game.current_color
+        for (row, col), letter in self.promotion_squares():
+            x, y = square_to_pixel(row, col)
+            pygame.draw.rect(self.screen, LIGHT_SQUARE, (x, y, SQUARE_SIZE, SQUARE_SIZE))
+            pygame.draw.rect(self.screen, SELECTED, (x, y, SQUARE_SIZE, SQUARE_SIZE), 3)
+            self.draw_piece(color, letter, row, col)
 
     def draw_move_markers(self):
         """Mark where the selected piece can go: a dot on an empty square,
@@ -370,11 +439,31 @@ class ChessGUI:
         """Show the game review in a dark box over the board."""
         pygame.draw.rect(self.screen, PANEL_BACKGROUND, (0, 0, BOARD_SIZE, BOARD_SIZE))
         y = 20
-        for line in self.review_lines:
+        for line in self.review_lines[self.review_scroll:]:
             if y > BOARD_SIZE - 30:
-                break                        # no more room
-            self.write(line, 20, y, self.small_font)
-            y += 22
+                break                        # no more room (scroll to see the rest)
+            if isinstance(line, tuple):
+                self.draw_style_bar(line[1], line[2], y)
+            else:
+                self.write(line, 20, y, self.small_font)
+            y += LINE_HEIGHT
+
+    def draw_style_bar(self, style, percent, y):
+        """One bar of the style profile, e.g.  Attacking  [#######.....]  60%"""
+        self.write(style.capitalize(), 30, y, self.small_font)
+        bar_x, bar_width, bar_height = 140, 380, 14
+        pygame.draw.rect(self.screen, BAR_BACKGROUND, (bar_x, y + 3, bar_width, bar_height))
+        pygame.draw.rect(self.screen, STYLE_COLORS[style],
+                         (bar_x, y + 3, bar_width * percent // 100, bar_height))
+        self.write(f"{percent}%", bar_x + bar_width + 12, y, self.small_font)
+
+    def scroll_review(self, lines):
+        """Scroll the review up (negative) or down (positive) by some lines."""
+        if self.review_lines is None:
+            return
+        visible = (BOARD_SIZE - 50) // LINE_HEIGHT
+        biggest = max(0, len(self.review_lines) - visible)
+        self.review_scroll = max(0, min(self.review_scroll + lines, biggest))
 
     def write(self, text, x, y, font):
         self.screen.blit(font.render(text, True, TEXT_COLOR), (x, y))
@@ -390,6 +479,8 @@ class ChessGUI:
                     running = False
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     self.handle_click(*event.pos)
+                elif event.type == pygame.MOUSEWHEEL:
+                    self.scroll_review(-3 * event.y)    # wheel up = scroll up
             self.draw()
             pygame.display.flip()
             if self.game.current_player().is_computer() and not self.game.game_over:
