@@ -5,7 +5,9 @@ This document describes how the code is organised right now. The engine is split
 ```
 gui.py      ChessGUI, Button      window, mouse, drawing
   |
-analysis.py GameAnalyzer, Report  game review (uses stockfish.py)
+analysis.py GameAnalyzer, Report  game review
+style.py    StyleProfile          attacking / defensive / positional labels (used by analysis.py)
+stockfish.py Stockfish            talks to the Stockfish program (used by analysis.py)
 storage.py  save_game, load_game  games as JSON files
   |
 game.py     Game                  turns, legal moves, castling, checkmate, draws, history, undo
@@ -82,7 +84,7 @@ Stores which piece is on which square and answers questions about the position.
 - **`setup()`:** places the 32 pieces on their starting squares.
 - **`is_inside(row, col)`:** whether a square is on the board.
 - **`get_piece(row, col)` / `place_piece(piece, row, col)`:** read or set a square.
-- **`move_piece(start, end)`:** moves a piece without checking legality and returns any captured piece. Sets `has_moved`, updates `en_passant` and `halfmove_clock`. Also handles the side effects of special moves: removes the captured pawn in an en passant capture, moves the rook when the king moves two squares (castling), and replaces a pawn reaching the last row with a queen (promotion).
+- **`move_piece(start, end, promotion="Q")`:** moves a piece without checking legality and returns any captured piece. Sets `has_moved`, updates `en_passant` and `halfmove_clock`. Also handles the side effects of special moves: removes the captured pawn in an en passant capture, moves the rook when the king moves two squares (castling), and replaces a pawn reaching the last row with the piece named by `promotion` (`"Q"`, `"R"`, `"B"` or `"N"`, looked up in `PROMOTION_PIECES`).
 - **`find_king(color)`:** the `(row, col)` of that colour's king.
 - **`is_square_attacked(row, col, by_color)`:** whether any piece of `by_color` attacks the square, using `get_attacks`.
 - **`is_in_check(color)`:** whether that colour's king is attacked.
@@ -101,7 +103,7 @@ Coordinates one game: whose turn it is, which moves are legal, and when the game
 - **board:** the current `Board`.
 - **players:** a dictionary `{WHITE: Player, BLACK: Player}`.
 - **current_color:** whose turn it is (White starts).
-- **history:** moves played as text, e.g. `["e2-e4", "e7-e5", "d4xe5"]` (`x` marks a capture).
+- **history:** moves played as text, e.g. `["e2-e4", "e7-e5", "d4xe5"]` (`x` marks a capture, and `=N` at the end marks a promotion, e.g. `"e7-e8=N"`).
 - **saved_boards:** a copy of the board before each move, for undo.
 - **game_over:** `True` once the game has ended.
 - **result:** a message such as `"Checkmate! White wins."`, empty while the game is running.
@@ -116,7 +118,8 @@ Coordinates one game: whose turn it is, which moves are legal, and when the game
 - **`all_legal_moves(color)`:** every legal move for a colour, as `((row, col), (row, col))` pairs.
 - **`is_in_check()`:** whether the player to move is in check.
 - **`is_checkmate(color)` / `is_stalemate(color)`:** no legal moves, with or without being in check.
-- **`make_move(start_text, end_text)`:** plays a move given as text (e.g. `"e2", "e4"`). Raises `ValueError` with a reason if it isn't allowed. Saves the board for undo, records history, switches turn and checks for the end of the game. Returns any captured piece.
+- **`is_promotion(start, end)`:** whether the move is a pawn reaching the last row, so the player must choose a piece.
+- **`make_move(start_text, end_text, promotion="Q")`:** plays a move given as text (e.g. `"e2", "e4"`; for a promotion, `promotion` is the new piece's letter). Raises `ValueError` with a reason if it isn't allowed. Saves the board for undo, records history, switches turn and checks for the end of the game. Returns any captured piece.
 - **`position_key()`:** the board's position key plus whose turn it is.
 - **`check_game_over()`:** sets `game_over` and `result` on checkmate, stalemate, insufficient material, the 50-move rule (100 moves in total without a capture or pawn move) or threefold repetition. Draws are declared automatically.
 - **`undo()`:** restores the previous board, turn and position list. If the game ended by resignation, it only takes back the resignation.
@@ -133,9 +136,9 @@ New bot strategies can be added as more `Player` subclasses with their own `choo
 
 - **Button:** a labelled rectangle with `is_clicked(x, y)` and `draw(screen, font)`.
 - **ChessGUI:** owns the pygame window and the current `Game`.
-  - Variables: `game`, `selected` (the clicked piece's square), `highlights` (its legal moves), `message` (status text), `buttons`.
-  - Input: `handle_click` decides whether a click is a button, selecting a piece or a move; `select`, `try_move`, `press_button`, `undo` (against the computer it takes back both moves), `computer_turn`.
-  - Drawing: `draw_board` (squares, selection, red king in check), `draw_pieces` (the piece images from `assets/`, loaded once by `load_piece_images`; falls back to a circle with the piece letter if an image is missing), `draw_move_markers` (dots for moves, rings for captures), `draw_panel` (status, move history, buttons), `draw_review` (the game review over the board).
+  - Variables: `game`, `selected` (the clicked piece's square), `highlights` (its legal moves), `message` (status text), `buttons`, `promotion` (a pawn move waiting for the player to pick a piece), `saved_path` (where the finished game was saved), `review_lines` and `review_scroll` (the review being shown).
+  - Input: `handle_click` decides whether a click is a button, selecting a piece or a move; `select`, `try_move`, `press_button`, `undo` (against the computer it takes back both moves), `computer_turn`. When a move is a promotion, `try_move` stores it in `promotion` instead of playing it; `choose_promotion` plays it once the player clicks one of the four pieces (`promotion_squares` says where they are drawn), or cancels it.
+  - Drawing: `draw_board` (squares, selection, red king in check), `draw_pieces` (the piece images from `assets/`, loaded once by `load_piece_images`; falls back to a circle with the piece letter if an image is missing), `draw_move_markers` (dots for moves, rings for captures), `draw_panel` (status, move history, buttons), `draw_review` (the game review over the board), `draw_promotion_choice` (darkens the board and shows the four promotion pieces). `draw_piece` draws one piece and is shared by `draw_pieces` and `draw_promotion_choice`.
   - Saving and review: `save_if_finished` saves the game once it ends; `review` runs `review_game` for the human player(s) and stores the advice in `review_lines`.
   - `run()`: the main loop, which handles events, draws at up to 30 frames per second and lets the computer move after a short delay.
 
@@ -143,6 +146,7 @@ New bot strategies can be added as more `Player` subclasses with their own `choo
 
 - **`save_game(game)`:** writes the players, the result and `game.history` to a new JSON file in `saved_games/` and returns its path. The board itself is not stored.
 - **`load_game(path)`:** reads the file and replays every move with `Game.make_move`, so the position is rebuilt (and checked) by the normal rules. A resignation is copied across from the saved result.
+- **`split_move(move)`:** turns a history entry into `make_move`'s arguments, e.g. `"d7xc8=N"` into `("d7", "c8", "N")`. Also used by the analysis.
 - **`list_saved_games()`:** the paths of all saved games.
 
 ### 8. Stockfish (`stockfish.py`)
@@ -157,10 +161,18 @@ Keeping Stockfish behind this small class means the analysis code doesn't know a
 ### 9. Analysis (`analysis.py`)
 
 - **`game_phase(board, half_moves)`:** endgame if no queens are left or the pieces (not counting pawns and kings) add up to 26 or less; opening for the first 10 moves; otherwise middlegame.
-- **MoveReview:** one move's number, colour, phase, loss, label (good / inaccuracy / mistake / blunder) and Stockfish's better move.
+- **MoveReview:** one move's number, colour, phase, loss, label (good / inaccuracy / mistake / blunder), Stockfish's better move and its style (attacking / defensive / positional).
 - **GameAnalyzer:** replays the game, asks the engine to score every position once, and works out each move's loss (how much the score dropped for the player who moved, capped at 1000). Also notes whether each side castled.
 - **Report:** for one colour, grades each phase by its average loss (strong / decent / shaky / weak) and writes the advice: a line per phase, a headline comparing the best and worst phase, a tip for a weak phase, a reminder to castle, and the biggest mistake.
-- **`review_game(moves, colors)`:** runs all of the above and returns `{color: advice lines}`. Also runnable from the terminal on a saved game.
+- **`review_game(moves, players_to_review, engine=None)`:** runs all of the above (with a real Stockfish unless another engine is passed in, which is how the tests use a fake one) and returns `{color: Report}` (`report.lines()` is the advice, `report.style` the style profile). Also runnable from the terminal on a saved game.
+
+### 10. Style profile (`style.py`)
+
+- **`board_style(before, after, start, end)`:** labels a move from the boards before and after it. *Attacking:* a capture, a check, a new threat (an enemy piece is now in danger) or a piece newly aimed at the squares around the enemy king. *Defensive:* getting out of check, castling, moving a piece that was in danger, or protecting one. Anything else returns `None` (a quiet move).
+- **`final_style(label, advantage)`:** a quiet move becomes *defensive* if Stockfish says the mover was at least 1.5 pawns behind, otherwise *positional* (developing, pawn moves, improving a piece).
+- A piece is **in danger** if an enemy piece attacks it and it is either undefended or attacked by something worth less.
+- **StyleProfile:** for one player, the percentage of moves with each label (always adding up to 100), the main style, and the average Stockfish loss of each kind of move (how accurately you attack, defend and manoeuvre).
+- The GUI shows the profile as three coloured bars; the review can be scrolled with the mouse wheel.
 
 ## How a move flows through the code
 
@@ -172,6 +184,5 @@ Keeping Stockfish behind this small class means the analysis code doesn't know a
 
 ## Not built yet / future design
 
-- **Promotion choice:** `move_piece` currently always creates a queen.
 - **Faster search:** making and undoing moves in place instead of copying the board, so bots can look several moves ahead.
 - **Modular abilities:** the original design idea was to describe movement as reusable ability objects attached to each piece (e.g. `Queen` with `[Slide(STRAIGHT), Slide(DIAGONAL)]`), so a piece's powers could be changed or combined without writing a new class. The `slide`/`jump` helpers with direction lists are the first step towards this.
