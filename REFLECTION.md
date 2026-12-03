@@ -4,19 +4,19 @@ My explorer track project for Coding Cafe (Plaksha, Monsoon 2026) was a chess en
 
 ## What I built
 
-An engine with every chess rule (castling, en passant, promotion with a choice of piece, checkmate, stalemate and all the draw rules), undo and resign, a pygame GUI, a random-move computer opponent, saved games, and a Stockfish game review that gives advice per phase plus a playing-style profile. 35 automatic tests check the rules. The optional material-counting bot did not get done.
+An engine with every chess rule (castling, en passant, promotion with a choice of piece, checkmate, stalemate, and draws by repetition, the 50-move rule and insufficient material), undo and resign, a pygame GUI, a random-move computer opponent, saved games, and a Stockfish game review that gives advice per phase plus a playing-style profile. 35 automatic tests check the rules. The optional material-counting bot did not get done.
 
 ## What I learnt
 
-**More classes is not better OOP.** My first design had seven classes, including `Cell`, `Moves` and an `Ability` system so a queen could borrow a knight's move. It looked flexible on paper but was hard to follow in code: a `Cell` only did what an 8x8 list already does. In week 11 I rewrote it around `Piece` (with six subclasses), `Board`, `Game` and `Player`, and that version works. A class should exist because it has one clear job.
+**More classes is not better OOP.** My first design had seven classes, including `Cell`, `Moves` and an `Ability` system so a queen could borrow a knight's move. It looked flexible but was hard to follow: a `Cell` only did what an 8x8 list already does. In week 11 I rewrote it around `Piece` (with six subclasses), `Board`, `Game` and `Player`, and that version works. A class should exist because it has one clear job.
 
-**Inheritance saves real code.** Two helper methods in `Piece`, slide and jump, cover every piece's movement; each piece just picks its directions.
+**Inheritance saves real code.** Two helper methods in `Piece`, slide and jump, cover the rook, bishop, queen, knight and king; each picks its directions. Only the pawn has its own rules.
 
-**Small design choices matter.** A piece doesn't store its own position, so it can't get out of sync with the board. Check uses attacked squares, not legal moves, which avoids an infinite loop. A move is legal if my king isn't in check after playing it on a copy of the board, which handles pins and escaping check in one idea, though it is too slow for a bot that looks ahead.
+**Small design choices matter.** Check uses attacked squares, not legal moves, which avoids an infinite loop. A move is legal if my king isn't in check after playing it on a copy of the board, which handles pins and escaping check in one go, though it is slow.
 
-**Keep the engine separate from the interface.** Only `gui.py` uses pygame, so I could test rules in the terminal.
+**Keep the engine separate from the GUI.** Only `gui.py` uses pygame, so rules can be tested in the terminal.
 
-**Chess has many edge cases.** Castling alone has five conditions, and en passant and repetition made me think hard about what the "state" of a game is.
+**Chess has many edge cases.** Castling alone has five conditions, and en passant made me think hard about a game's "state".
 
 I also learnt to talk to another program (Stockfish, through `subprocess` and UCI), to save objects as JSON, and to use AI as a tool while still understanding every line myself.
 
