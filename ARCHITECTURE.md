@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes how the code is organised right now. The engine is split into four layers, and each layer only talks to the ones below it:
+This document describes how the code is organised right now. The code is split into five layers, and each file only uses files in its own layer or the layers below it:
 
 ```
 gui.py      ChessGUI, Button      window, mouse, drawing
@@ -162,7 +162,7 @@ Keeping Stockfish behind this small class means the analysis code doesn't know a
 
 - **`game_phase(board, half_moves)`:** endgame if no queens are left or the pieces (not counting pawns and kings) add up to 26 or less; opening for the first 10 moves; otherwise middlegame.
 - **MoveReview:** one move's number, colour, phase, loss, label (good / inaccuracy / mistake / blunder), Stockfish's better move and its style (attacking / defensive / positional).
-- **GameAnalyzer:** replays the game, asks the engine to score every position once, and works out each move's loss (how much the score dropped for the player who moved, capped at 1000). Also notes whether each side castled.
+- **GameAnalyzer:** replays the game, asks the engine to score every position once, and works out each move's loss (how much the score dropped for the player who moved, capped at 1000). A move that matches Stockfish's own top choice always counts as a loss of 0. Also notes whether each side castled.
 - **Report:** for one colour, grades each phase by its average loss (strong / decent / shaky / weak) and writes the advice: a line per phase, a headline comparing the best and worst phase, a tip for a weak phase, a reminder to castle, and the biggest mistake.
 - **`review_game(moves, players_to_review, engine=None)`:** runs all of the above (with a real Stockfish unless another engine is passed in, which is how the tests use a fake one) and returns `{color: Report}` (`report.lines()` is the advice, `report.style` the style profile). Also runnable from the terminal on a saved game.
 
@@ -184,5 +184,6 @@ Keeping Stockfish behind this small class means the analysis code doesn't know a
 
 ## Not built yet / future design
 
+- **Material-counting (greedy) bot:** a `Player` subclass whose `choose_move` picks the move that wins the most material, to compare with the random bot.
 - **Faster search:** making and undoing moves in place instead of copying the board, so bots can look several moves ahead.
 - **Modular abilities:** the original design idea was to describe movement as reusable ability objects attached to each piece (e.g. `Queen` with `[Slide(STRAIGHT), Slide(DIAGONAL)]`), so a piece's powers could be changed or combined without writing a new class. The `slide`/`jump` helpers with direction lists are the first step towards this.
