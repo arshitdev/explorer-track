@@ -2,8 +2,8 @@
 
 import copy
 
-from chess.board import Board, square_to_position, position_to_square
-from chess.pieces import WHITE, BLACK, King, Rook, other_color
+from chess.board import Board, square_to_position, position_to_square, PROMOTION_PIECES
+from chess.pieces import WHITE, BLACK, King, Rook, Pawn, other_color
 from chess.player import Player
 
 
@@ -19,7 +19,7 @@ class Game:
             black_player = Player("Black", BLACK)
         self.players = {WHITE: white_player, BLACK: black_player}
         self.current_color = WHITE   # White always starts
-        self.history = []            # moves played, e.g. ["e2-e4", "e7-e5"]
+        self.history = []            # moves played, e.g. ["e2-e4", "e7-e5"], or "e7-e8=N" for a promotion
         self.saved_boards = []       # a copy of the board before each move (for undo)
         self.game_over = False
         self.result = ""             # e.g. "Checkmate! White wins."
@@ -89,6 +89,12 @@ class Game:
                         moves.append(((row, col), end))
         return moves
 
+    def is_promotion(self, start, end):
+        """True if moving from start to end ((row, col) pairs) is a pawn reaching
+        the last row, so the player has to choose a piece."""
+        piece = self.board.get_piece(*start)
+        return isinstance(piece, Pawn) and end[0] in (0, 7)
+
     def is_in_check(self):
         return self.board.is_in_check(self.current_color)
 
@@ -100,9 +106,11 @@ class Game:
 
     # ------------------------------------------------------------ playing
 
-    def make_move(self, start_text, end_text):
+    def make_move(self, start_text, end_text, promotion="Q"):
         """Play a move such as make_move("e2", "e4").
 
+        For a pawn reaching the last row, promotion is the piece it becomes:
+        "Q" (queen, the default), "R", "B" or "N", e.g. make_move("e7", "e8", "N").
         Raises ValueError with a helpful message if the move is not allowed.
         """
         if self.game_over:
@@ -122,11 +130,19 @@ class Game:
                 raise ValueError("That move would leave your king in check.")
             raise ValueError(f"A {piece.name} cannot move from {start_text} to {end_text}.")
 
+        promotion = promotion.strip().upper()
+        if promotion not in PROMOTION_PIECES:
+            raise ValueError(f"A pawn can't become '{promotion}'. Choose Q, R, B or N.")
+        is_promotion = self.is_promotion(start, end)
+
         self.saved_boards.append(copy.deepcopy(self.board))   # remember, for undo
-        captured = self.board.move_piece(start, end)
+        captured = self.board.move_piece(start, end, promotion)
 
         separator = "x" if captured else "-"
-        self.history.append(f"{start_text}{separator}{end_text}")
+        move_text = f"{start_text.strip().lower()}{separator}{end_text.strip().lower()}"
+        if is_promotion:
+            move_text += "=" + promotion        # e.g. "e7-e8=N"
+        self.history.append(move_text)
         self.current_color = other_color(self.current_color)
         self.positions.append(self.position_key())
         self.check_game_over()

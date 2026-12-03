@@ -4,6 +4,9 @@ from chess.pieces import WHITE, BLACK, Rook, Knight, Bishop, Queen, King, Pawn, 
 
 FILES = "abcdefgh"
 
+# The pieces a pawn can turn into, by their letter
+PROMOTION_PIECES = {"Q": Queen, "R": Rook, "B": Bishop, "N": Knight}
+
 
 def square_to_position(square):
     """Convert text like "e2" into a (row, col) pair like (6, 4).
@@ -55,9 +58,11 @@ class Board:
     def place_piece(self, piece, row, col):
         self.grid[row][col] = piece
 
-    def move_piece(self, start, end):
+    def move_piece(self, start, end, promotion="Q"):
         """Move a piece from start to end (both are (row, col) pairs).
 
+        promotion is the letter of the piece a pawn becomes when it reaches
+        the last row: "Q", "R", "B" or "N" (a queen if not given).
         This does NOT check whether the move is legal - the Game does that.
         It returns the captured piece, or None.
         """
@@ -100,9 +105,11 @@ class Board:
                 self.grid[end_row][3] = rook
             rook.has_moved = True
 
-        # Promotion: a pawn reaching the last row becomes a queen
+        # Promotion: a pawn reaching the last row becomes the chosen piece
         if isinstance(piece, Pawn) and (end_row == 0 or end_row == 7):
-            self.grid[end_row][end_col] = Queen(piece.color)
+            new_piece = PROMOTION_PIECES[promotion](piece.color)
+            new_piece.has_moved = True
+            self.grid[end_row][end_col] = new_piece
 
         return captured
 

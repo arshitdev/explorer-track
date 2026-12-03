@@ -10,6 +10,7 @@ A saved game is a small JSON file in the saved_games/ folder:
       "moves": ["e2-e4", "e7-e5", "g1-f3"]
     }
 
+A promotion is written like "e7-e8=N" (the pawn became a knight).
 Only the moves are stored, not the board. Loading a game replays the moves
 with Game.make_move, so the position is rebuilt by the normal rules.
 """
@@ -61,8 +62,7 @@ def load_game(path):
 
     game = Game(players[WHITE], players[BLACK])
     for move in data["moves"]:
-        start, end = move[:2], move[3:5]      # "e2-e4" or "d4xe5" -> "e2", "e4"
-        game.make_move(start, end)
+        game.make_move(*split_move(move))
 
     # A resignation doesn't show up in the moves, so copy the result across
     if data["result"] and not game.game_over:
@@ -70,6 +70,13 @@ def load_game(path):
         game.resigned = "resigned" in data["result"]
         game.result = data["result"]
     return game
+
+
+def split_move(move):
+    """Turn a history entry into make_move's arguments:
+    "e2-e4" -> ("e2", "e4", "Q"),  "d7xc8=N" -> ("d7", "c8", "N")."""
+    promotion = move[6] if "=" in move else "Q"
+    return move[:2], move[3:5], promotion
 
 
 def list_saved_games(folder=SAVE_FOLDER):
